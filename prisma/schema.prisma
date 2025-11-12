@@ -1,0 +1,394 @@
+// This is your Prisma schema file
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ========================================
+// 1. USUARIOS (System Users)
+// ========================================
+
+enum UserRole {
+  ADMIN
+  GESTOR
+  OPERADOR
+}
+
+model Usuario {
+  id         String   @id @default(uuid())
+  nome       String
+  email      String   @unique
+  senhaHash  String   @map("senha_hash")
+  ativo      Boolean  @default(true)
+  role       UserRole
+  criadoEm   DateTime @default(now()) @map("criado_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  // Relations
+  contratosResponsavel Contrato[]
+  documentosUpload     Documento[]
+
+  @@map("usuario")
+}
+
+// ========================================
+// 2. CLIENTES (Clients)
+// ========================================
+
+enum TipoCliente {
+  PF // Pessoa Física
+  PJ // Pessoa Jurídica
+}
+
+model Cliente {
+  id              String        @id @default(uuid())
+  tipo            TipoCliente
+  nomeCompleto    String?       @map("nome_completo")
+  razaoSocial     String?       @map("razao_social")
+  documento       String        @unique // CPF ou CNPJ
+  dataNascimento  DateTime?     @map("data_nascimento")
+  observacoes     String?       @db.Text
+  criadoEm        DateTime      @default(now()) @map("criado_em")
+  atualizadoEm    DateTime      @updatedAt @map("atualizado_em")
+
+  // Relations
+  contatos        ClienteContato[]
+  enderecos       ClienteEndereco[]
+  contratos       Contrato[]
+  documentos      Documento[]
+  alertas         Alerta[]
+  conversas       WhatsappConversa[]
+  interacoes      Interacao[]
+
+  @@map("cliente")
+}
+
+enum TipoContato {
+  EMAIL
+  CELULAR
+  WHATSAPP
+  TELEFONE_FIXO
+}
+
+model ClienteContato {
+  id                   String      @id @default(uuid())
+  clienteId            String      @map("cliente_id")
+  tipo                 TipoContato
+  valor                String
+  principal            Boolean     @default(false)
+  receberNotificacoes  Boolean     @default(true) @map("receber_notificacoes")
+
+  // Relations
+  cliente              Cliente     @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+
+  @@map("cliente_contato")
+}
+
+enum TipoEndereco {
+  RESIDENCIAL
+  COMERCIAL
+  OUTRO
+}
+
+model ClienteEndereco {
+  id          String        @id @default(uuid())
+  clienteId   String        @map("cliente_id")
+  tipo        TipoEndereco
+  cep         String?
+  logradouro  String
+  numero      String?
+  complemento String?
+  bairro      String?
+  cidade      String
+  uf          String        @db.VarChar(2)
+
+  // Relations
+  cliente     Cliente       @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+
+  @@map("cliente_endereco")
+}
+
+// ========================================
+// 3. SEGURADORAS E PRODUTOS
+// ========================================
+
+model Seguradora {
+  id          String    @id @default(uuid())
+  nome        String
+  cnpj        String?   @unique
+  telefone    String?
+  email       String?
+  observacoes String?   @db.Text
+  criadoEm    DateTime  @default(now()) @map("criado_em")
+  atualizadoEm DateTime @updatedAt @map("atualizado_em")
+
+  // Relations
+  produtos    Produto[]
+
+  @@map("seguradora")
+}
+
+enum TipoProduto {
+  SEGURO
+  PLANO_SAUDE
+  OUTRO
+}
+
+model Produto {
+  id             String       @id @default(uuid())
+  tipo           TipoProduto
+  nome           String
+  seguradoraId   String       @map("seguradora_id")
+  codigoInterno  String?      @map("codigo_interno")
+  descricao      String?      @db.Text
+  criadoEm       DateTime     @default(now()) @map("criado_em")
+  atualizadoEm   DateTime     @updatedAt @map("atualizado_em")
+
+  // Relations
+  seguradora     Seguradora   @relation(fields: [seguradoraId], references: [id])
+  contratos      Contrato[]
+
+  @@map("produto")
+}
+
+// ========================================
+// 4. CONTRATOS
+// ========================================
+
+enum StatusContrato {
+  ATIVO
+  PENDENTE
+  CANCELADO
+  ENCERRADO
+}
+
+model Contrato {
+  id                   String          @id @default(uuid())
+  clienteId            String          @map("cliente_id")
+  produtoId            String          @map("produto_id")
+  numeroApolice        String          @unique @map("numero_apolice")
+  dataInicioVigencia   DateTime        @map("data_inicio_vigencia")
+  dataFimVigencia      DateTime        @map("data_fim_vigencia")
+  diaVencimentoPadrao  Int?            @map("dia_vencimento_padrao") // 1-31
+  status               StatusContrato  @default(PENDENTE)
+  premioMensal         Decimal?        @map("premio_mensal") @db.Decimal(10, 2)
+  responsavelId        String?         @map("responsavel_id")
+  canalVenda           String?         @map("canal_venda")
+  criadoEm             DateTime        @default(now()) @map("criado_em")
+  atualizadoEm         DateTime        @updatedAt @map("atualizado_em")
+
+  // Relations
+  cliente              Cliente         @relation(fields: [clienteId], references: [id])
+  produto              Produto         @relation(fields: [produtoId], references: [id])
+  responsavel          Usuario?        @relation(fields: [responsavelId], references: [id])
+  parcelas             ContratoParcela[]
+  documentos           Documento[]
+  alertas              Alerta[]
+
+  @@map("contrato")
+}
+
+// ========================================
+// 5. PARCELAS (Installments)
+// ========================================
+
+enum SituacaoParcela {
+  ABERTA
+  PAGA
+  ATRASADA
+  CANCELADA
+}
+
+model ContratoParcela {
+  id              String           @id @default(uuid())
+  contratoId      String           @map("contrato_id")
+  numeroParcela   Int              @map("numero_parcela")
+  dataVencimento  DateTime         @map("data_vencimento")
+  valor           Decimal          @db.Decimal(10, 2)
+  situacao        SituacaoParcela  @default(ABERTA)
+  dataPagamento   DateTime?        @map("data_pagamento")
+  observacoes     String?          @db.Text
+  criadoEm        DateTime         @default(now()) @map("criado_em")
+  atualizadoEm    DateTime         @updatedAt @map("atualizado_em")
+
+  // Relations
+  contrato        Contrato         @relation(fields: [contratoId], references: [id], onDelete: Cascade)
+  alertas         Alerta[]
+
+  @@unique([contratoId, numeroParcela])
+  @@map("contrato_parcela")
+}
+
+// ========================================
+// 6. DOCUMENTOS
+// ========================================
+
+enum TipoDocumento {
+  APOLICE
+  BOLETO
+  PROPOSTA
+  COMPROVANTE_PAGAMENTO
+  OUTRO
+}
+
+model Documento {
+  id               String        @id @default(uuid())
+  clienteId        String        @map("cliente_id")
+  contratoId       String?       @map("contrato_id")
+  tipo             TipoDocumento
+  nomeExibicao     String        @map("nome_exibicao")
+  caminhoStorage   String        @map("caminho_storage")
+  mimeType         String        @map("mime_type")
+  tamanhoBytes     Int           @map("tamanho_bytes")
+  uploadPorUsuarioId String?     @map("upload_por_usuario_id")
+  uploadEm         DateTime      @default(now()) @map("upload_em")
+
+  // Relations
+  cliente          Cliente       @relation(fields: [clienteId], references: [id])
+  contrato         Contrato?     @relation(fields: [contratoId], references: [id])
+  uploadPorUsuario Usuario?      @relation(fields: [uploadPorUsuarioId], references: [id])
+
+  @@map("documento")
+}
+
+// ========================================
+// 7. ALERTAS (Alerts)
+// ========================================
+
+enum TipoAlerta {
+  VENCIMENTO_CONTRATO
+  VENCIMENTO_PARCELA
+  RENOVACAO
+  DOCUMENTO_FALTANTE
+}
+
+enum CanalAlerta {
+  WHATSAPP
+  EMAIL
+  INTERNO
+}
+
+enum StatusAlerta {
+  AGENDADO
+  DISPARANDO
+  DISPARADO
+  ERRO
+  CANCELADO
+  RESPONDIDO
+}
+
+model Alerta {
+  id                   String        @id @default(uuid())
+  clienteId            String        @map("cliente_id")
+  contratoId           String?       @map("contrato_id")
+  parcelaId            String?       @map("parcela_id")
+  tipo                 TipoAlerta
+  canal                CanalAlerta
+  dataReferencia       DateTime      @map("data_referencia")
+  dataDisparoPrevista  DateTime      @map("data_disparo_prevista")
+  status               StatusAlerta  @default(AGENDADO)
+  tentativas           Int           @default(0)
+  ultimaTentativaEm    DateTime?     @map("ultima_tentativa_em")
+  payloadContexto      Json?         @map("payload_contexto")
+  criadoEm             DateTime      @default(now()) @map("criado_em")
+
+  // Relations
+  cliente              Cliente       @relation(fields: [clienteId], references: [id])
+  contrato             Contrato?     @relation(fields: [contratoId], references: [id])
+  parcela              ContratoParcela? @relation(fields: [parcelaId], references: [id])
+  mensagensWhatsapp    WhatsappMensagem[]
+  interacoes           Interacao[]
+
+  @@map("alerta")
+}
+
+// ========================================
+// 8. WHATSAPP
+// ========================================
+
+enum StatusConversa {
+  ATIVA
+  ENCERRADA
+}
+
+model WhatsappConversa {
+  id                      String          @id @default(uuid())
+  clienteId               String          @map("cliente_id")
+  canal                   String          // e.g., "WHATSAPP_IZARSEG_OFICIAL"
+  externalConversationId  String?         @map("external_conversation_id")
+  status                  StatusConversa  @default(ATIVA)
+  criadoEm                DateTime        @default(now()) @map("criado_em")
+  atualizadoEm            DateTime        @updatedAt @map("atualizado_em")
+
+  // Relations
+  cliente                 Cliente         @relation(fields: [clienteId], references: [id])
+  mensagens               WhatsappMensagem[]
+
+  @@map("whatsapp_conversa")
+}
+
+enum DirecaoMensagem {
+  IN  // Cliente -> Izarseg
+  OUT // Izarseg -> Cliente
+}
+
+model WhatsappMensagem {
+  id                String           @id @default(uuid())
+  conversaId        String           @map("conversa_id")
+  alertaId          String?          @map("alerta_id")
+  direction         DirecaoMensagem
+  texto             String           @db.Text
+  dataHora          DateTime         @default(now()) @map("data_hora")
+  externalMessageId String?          @map("external_message_id")
+  rawPayload        Json?            @map("raw_payload")
+  processado        Boolean          @default(false)
+
+  // Relations
+  conversa          WhatsappConversa @relation(fields: [conversaId], references: [id], onDelete: Cascade)
+  alerta            Alerta?          @relation(fields: [alertaId], references: [id])
+
+  @@map("whatsapp_mensagem")
+}
+
+// ========================================
+// 9. INTERACOES (Interactions / Timeline)
+// ========================================
+
+enum TipoInteracao {
+  WHATSAPP
+  EMAIL
+  LIGACAO
+  REUNIAO
+  ANOTACAO
+  OUTRO
+}
+
+enum OrigemInteracao {
+  USUARIO
+  BOT
+  CLIENTE
+}
+
+model Interacao {
+  id                 String           @id @default(uuid())
+  clienteId          String           @map("cliente_id")
+  usuarioId          String?          @map("usuario_id")
+  tipo               TipoInteracao
+  origem             OrigemInteracao
+  titulo             String
+  descricao          String?          @db.Text
+  referenciaAlertaId String?          @map("referencia_alerta_id")
+  criadoEm           DateTime         @default(now()) @map("criado_em")
+
+  // Relations
+  cliente            Cliente          @relation(fields: [clienteId], references: [id])
+  alerta             Alerta?          @relation(fields: [referenciaAlertaId], references: [id])
+
+  @@map("interacao")
+}
